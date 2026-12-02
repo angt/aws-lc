@@ -634,13 +634,14 @@ class CipherScorer {
 };
 
 const SSL_CIPHER *ssl_choose_tls13_cipher(
-    const STACK_OF(SSL_CIPHER) *client_cipher_suites, bool has_aes_hw, uint16_t version,
+    const SSL *ssl, bool has_aes_hw, uint16_t version,
     const STACK_OF(SSL_CIPHER) *tls13_ciphers) {
 
   const SSL_CIPHER *best = nullptr;
   CipherScorer scorer(has_aes_hw);
   CipherScorer::Score best_score = scorer.MinScore();
 
+  const auto *client_cipher_suites = ssl->client_cipher_suites.get();
   for (size_t i = 0; i < sk_SSL_CIPHER_num(client_cipher_suites); i++) {
     const SSL_CIPHER *client_cipher = sk_SSL_CIPHER_value(client_cipher_suites, i);
     const SSL_CIPHER *candidate = nullptr;
@@ -654,7 +655,7 @@ const SSL_CIPHER *ssl_choose_tls13_cipher(
         }
       }
     }
-    if (candidate == nullptr ||
+    if (candidate == nullptr || !ssl_cipher_allowed_for_transport(ssl, candidate) ||
         SSL_CIPHER_get_min_version(candidate) > version ||
         SSL_CIPHER_get_max_version(candidate) < version) {
       continue;

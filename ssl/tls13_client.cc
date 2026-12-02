@@ -185,7 +185,7 @@ static enum ssl_hs_wait_t do_read_hello_retry_request(SSL_HANDSHAKE *hs) {
   // client's configured cipher list (which may be a subset of all supported
   // TLS 1.3 ciphers, e.g. when configured via SSL_set_ciphersuites).
   const SSL_CIPHER *cipher = SSL_get_cipher_by_value(server_hello.cipher_suite);
-  if (cipher == nullptr ||
+  if (cipher == nullptr || !ssl_cipher_allowed_for_transport(ssl, cipher) ||
       SSL_CIPHER_get_min_version(cipher) > ssl_protocol_version(ssl) ||
       SSL_CIPHER_get_max_version(cipher) < ssl_protocol_version(ssl) ||
       !sk_SSL_CIPHER_find_awslc(SSL_get_ciphers(ssl), nullptr, cipher)) {

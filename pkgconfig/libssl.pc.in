@@ -8,4 +8,5 @@ URL: https://github.com/aws/aws-lc
 Version: @REPORTED_PKGCONFIG_VERSION@
 Requires.private: lib@CRYPTO_LIB_NAME@
 Libs: -L${libdir} -l@SSL_LIB_NAME@
+Libs.private: @AEGIS_PC_LIBS@
 Cflags: -I${includedir}

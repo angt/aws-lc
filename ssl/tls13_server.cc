@@ -109,7 +109,7 @@ static const SSL_CIPHER *choose_tls13_cipher(const SSL *ssl) {
   const STACK_OF(SSL_CIPHER) *tls13_ciphers =
       list != nullptr ? list->ciphers.get() : nullptr;
 
-  return ssl_choose_tls13_cipher(ssl->client_cipher_suites.get(),
+  return ssl_choose_tls13_cipher(ssl,
                                  ssl->config->aes_hw_override
                                      ? ssl->config->aes_hw_override_value
                                      : EVP_has_aes_hardware(),

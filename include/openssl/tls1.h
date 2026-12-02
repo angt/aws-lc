@@ -321,6 +321,9 @@ extern "C" {
 #define TLS1_3_CK_AES_128_GCM_SHA256 0x03001301
 #define TLS1_3_CK_AES_256_GCM_SHA384 0x03001302
 #define TLS1_3_CK_CHACHA20_POLY1305_SHA256 0x03001303
+#define TLS1_3_CK_AEGIS_128L_SHA256 0x03001307
+#define TLS1_3_CK_AEGIS_128X2_SHA256 0x0300ff01
+#define TLS1_3_CK_AEGIS_128X4_SHA256 0x0300ff03
 
 // The following constants are legacy aliases of |TLS1_3_CK_*|.
 // TODO(davidben): Migrate callers to the new name and remove these.

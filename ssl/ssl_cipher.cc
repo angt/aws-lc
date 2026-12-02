@@ -184,6 +184,19 @@ static constexpr SSL_CIPHER kCiphers[] = {
       SSL_HANDSHAKE_MAC_SHA256,
     },
 
+#if defined(AWSLC_ENABLE_AEGIS)
+    {
+      "TLS_AEGIS_128L_SHA256",
+      "TLS_AEGIS_128L_SHA256",
+      TLS1_3_CK_AEGIS_128L_SHA256,
+      SSL_kGENERIC,
+      SSL_aGENERIC,
+      SSL_AEGIS128L,
+      SSL_AEAD,
+      SSL_HANDSHAKE_MAC_SHA256,
+    },
+#endif
+
     // Cipher C009
     {
      TLS1_TXT_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
@@ -370,7 +383,34 @@ static constexpr SSL_CIPHER kCiphers[] = {
      SSL_HANDSHAKE_MAC_SHA256,
     },
 
+#if defined(AWSLC_ENABLE_AEGIS)
+    {
+      "TLS_AEGIS_128X2_SHA256",
+      "TLS_AEGIS_128X2_SHA256",
+      TLS1_3_CK_AEGIS_128X2_SHA256,
+      SSL_kGENERIC,
+      SSL_aGENERIC,
+      SSL_AEGIS128X2,
+      SSL_AEAD,
+      SSL_HANDSHAKE_MAC_SHA256,
+    },
+    {
+      "TLS_AEGIS_128X4_SHA256",
+      "TLS_AEGIS_128X4_SHA256",
+      TLS1_3_CK_AEGIS_128X4_SHA256,
+      SSL_kGENERIC,
+      SSL_aGENERIC,
+      SSL_AEGIS128X4,
+      SSL_AEAD,
+      SSL_HANDSHAKE_MAC_SHA256,
+    },
+#endif
 };
+
+bool ssl_cipher_allowed_for_transport(const SSL *ssl, const SSL_CIPHER *cipher) {
+  return !(cipher->algorithm_enc & SSL_AEGIS) ||
+         (ssl->quic_method == nullptr && !SSL_is_dtls(ssl));
+}
 
 Span<const SSL_CIPHER> AllCiphers() {
   return MakeConstSpan(kCiphers, OPENSSL_ARRAY_SIZE(kCiphers));
@@ -495,6 +535,14 @@ bool ssl_cipher_get_evp_aead(const EVP_AEAD **out_aead,
     } else if (cipher->algorithm_enc == SSL_CHACHA20POLY1305) {
       *out_aead = EVP_aead_chacha20_poly1305();
       *out_fixed_iv_len = 12;
+#if defined(AWSLC_ENABLE_AEGIS)
+    } else if (is_tls13 && cipher->algorithm_enc == SSL_AEGIS128L) {
+      *out_aead = &kAegis128L;
+    } else if (is_tls13 && cipher->algorithm_enc == SSL_AEGIS128X2) {
+      *out_aead = &kAegis128X2;
+    } else if (is_tls13 && cipher->algorithm_enc == SSL_AEGIS128X4) {
+      *out_aead = &kAegis128X4;
+#endif
     } else {
       return false;
     }
@@ -1260,9 +1308,19 @@ bool ssl_create_cipher_list(UniquePtr<SSLCipherPreferenceList> *out_cipher_list,
   const char *rule_p = rule_str;
   size_t matched_rule_length = 0;
   if (is_known_default_alias_keyword_filter_rule(rule_str, &matched_rule_length)) {
-    if (!ssl_cipher_process_rulestr(SSL_DEFAULT_CIPHER_LIST, &head, &tail,
-                                    strict, config_tls13)) {
+    const char *default_rule = SSL_DEFAULT_CIPHER_LIST;
+    if (config_tls13) {
+      default_rule = has_aes_hw ? TLS13_DEFAULT_CIPHER_LIST_AES_HW
+                                : TLS13_DEFAULT_CIPHER_LIST_NO_AES_HW;
+    }
+    if (!ssl_cipher_process_rulestr(default_rule, &head, &tail, strict,
+                                    config_tls13)) {
       return false;
+    }
+    if (config_tls13 && !rule_equals("FIPS", rule_str, matched_rule_length)) {
+      // Append compiled AEGIS suites after the hardware-specific defaults.
+      ssl_cipher_apply_rule(0, ~0u, ~0u, SSL_AEGIS, ~0u, 0, CIPHER_ADD, -1,
+                            false, &head, &tail);
     }
 
     rule_p += matched_rule_length;
@@ -1451,6 +1509,9 @@ int SSL_CIPHER_is_aead(const SSL_CIPHER *cipher) {
 
 int SSL_CIPHER_get_cipher_nid(const SSL_CIPHER *cipher) {
   switch (cipher->algorithm_enc) {
+    case SSL_AEGIS128L:
+    case SSL_AEGIS128X2:
+    case SSL_AEGIS128X4:
     case SSL_eNULL:
       return NID_undef;
     case SSL_3DES:
@@ -1622,6 +1683,9 @@ int SSL_CIPHER_get_bits(const SSL_CIPHER *cipher, int *out_alg_bits) {
   int alg_bits, strength_bits;
   switch (cipher->algorithm_enc) {
     case SSL_AES128:
+    case SSL_AEGIS128L:
+    case SSL_AEGIS128X2:
+    case SSL_AEGIS128X4:
     case SSL_AES128GCM:
       alg_bits = 128;
       strength_bits = 128;
@@ -1732,6 +1796,16 @@ const char *SSL_CIPHER_description(const SSL_CIPHER *cipher, char *buf,
 
     case SSL_CHACHA20POLY1305:
       enc = "ChaCha20-Poly1305";
+      break;
+
+    case SSL_AEGIS128L:
+      enc = "AEGIS-128L";
+      break;
+    case SSL_AEGIS128X2:
+      enc = "AEGIS-128X2";
+      break;
+    case SSL_AEGIS128X4:
+      enc = "AEGIS-128X4";
       break;
 
     case SSL_eNULL:

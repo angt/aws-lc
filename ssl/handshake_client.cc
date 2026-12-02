@@ -85,14 +85,15 @@ static void ssl_get_client_disabled(const SSL_HANDSHAKE *hs,
 // are used to filter the |ciphers|. |any_enabled| will be true if not all
 // ciphers are filtered out.
 // It returns true when success. It returns false otherwise.
-static bool collect_cipher_protocol_ids(STACK_OF(SSL_CIPHER) *ciphers,
+static bool collect_cipher_protocol_ids(const SSL *ssl, STACK_OF(SSL_CIPHER) *ciphers,
   CBB *cbb, uint32_t mask_k, uint32_t mask_a, uint16_t max_version,
   uint16_t min_version, bool *any_enabled) {
   *any_enabled = false;
 
   for (const SSL_CIPHER *cipher : ciphers) {
     // Skip disabled ciphers
-    if ((cipher->algorithm_mkey & mask_k) ||
+    if (!ssl_cipher_allowed_for_transport(ssl, cipher) ||
+        (cipher->algorithm_mkey & mask_k) ||
         (cipher->algorithm_auth & mask_a)) {
       continue;
     }
@@ -128,7 +129,7 @@ static bool ssl_write_client_cipher_list(const SSL_HANDSHAKE *hs, CBB *out,
   // Add all ciphers unless TLS 1.3 only connection
   if (hs->min_version < TLS1_3_VERSION && type != ssl_client_hello_inner) {
     bool any_enabled = false;
-    if (!collect_cipher_protocol_ids(SSL_get_ciphers(ssl), &child, mask_k,
+    if (!collect_cipher_protocol_ids(ssl, SSL_get_ciphers(ssl), &child, mask_k,
       mask_a, hs->max_version, hs->min_version, &any_enabled)) {
       return false;
     }
@@ -145,7 +146,7 @@ static bool ssl_write_client_cipher_list(const SSL_HANDSHAKE *hs, CBB *out,
 
     bool any_enabled = false;
 
-    if (!collect_cipher_protocol_ids(ciphers, &child, mask_k,
+    if (!collect_cipher_protocol_ids(ssl, ciphers, &child, mask_k,
       mask_a, hs->max_version, hs->min_version, &any_enabled)) {
       return false;
     }
@@ -292,6 +293,15 @@ static ssl_early_data_reason_t should_offer_early_data(
       ssl->session->ticket_max_early_data == 0) {
     return ssl_early_data_unsupported_for_session;
   }
+
+#if defined(AWSLC_ENABLE_AEGIS)
+  // 0-RTT uses the cached suite before the new handshake chooses one.
+  const SSL_CIPHER *suite = ssl->session->cipher;
+  if ((suite->algorithm_enc & SSL_AEGIS) &&
+      !sk_SSL_CIPHER_find_awslc(SSL_get_ciphers(ssl), nullptr, suite)) {
+    return ssl_early_data_unsupported_for_session;
+  }
+#endif
 
   if (!ssl->session->early_alpn.empty()) {
     if (!ssl_is_alpn_protocol_allowed(hs, ssl->session->early_alpn)) {

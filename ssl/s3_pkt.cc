@@ -133,6 +133,17 @@ static int do_tls_write(SSL *ssl, size_t *out_bytes_written, uint8_t type,
     return -1;
   }
 
+#if defined(AWSLC_ENABLE_AEGIS)
+  // Reserve an old-key record for the KeyUpdate before writing more data.
+  const SSL_CIPHER *cipher = ssl->s3->aead_write_ctx->cipher();
+  if (ssl->s3->write_level == ssl_encryption_application && cipher != nullptr &&
+      (cipher->algorithm_enc & SSL_AEGIS) &&
+      CRYPTO_load_u64_be(ssl->s3->write_sequence) >= kAegisRecordLimit - 2 &&
+      !tls13_add_key_update(ssl, SSL_KEY_UPDATE_NOT_REQUESTED)) {
+    return -1;
+  }
+#endif
+
   // We may have unflushed handshake data that must be written before |in|. This
   // may be a KeyUpdate acknowledgment, 0-RTT key change messages, or a
   // NewSessionTicket.

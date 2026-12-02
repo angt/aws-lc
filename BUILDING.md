@@ -8,7 +8,8 @@ AWS-LC into another project with a pre-existing build system, see
 
 If in doubt, use the most recent stable version of each build tool.
 
-  * [CMake](https://cmake.org/download/) 3.0 or later is required.
+  * [CMake](https://cmake.org/download/) 3.14 or later is required for non-FIPS
+    builds of libssl in this fork. Other builds require 3.5 or later.
 
   * A recent version of Perl is required. On Windows,
     [Active State Perl](http://www.activestate.com/activeperl/) has been
@@ -196,6 +197,20 @@ picked up.
 `-DAWSLC_CRYPTO_POLICY_FILE=/path/to/file` and at run time as an environment
 variable, which wins. The environment is ignored in set-uid and set-gid
 processes.
+
+### AEGIS suites for TLS 1.3
+
+Non-FIPS builds of libssl include AEGIS automatically. CMake fetches the
+pinned libaegis 0.10.6 source and links it statically into shared libssl. For
+an offline build, point `FETCHCONTENT_SOURCE_DIR_LIBAEGIS` at a local copy of
+that release. Consumers linking static archives directly use
+`-lssl -laegis -lcrypto`.
+
+TLS 1.3 over TCP appends `TLS_AEGIS_128L_SHA256`,
+`TLS_AEGIS_128X2_SHA256` and `TLS_AEGIS_128X4_SHA256` to the existing default
+suite order. The experimental X2 and X4 suites use private IDs `0xff01` and
+`0xff03`, respectively. Live connection export via `SSL_to_bytes` is unsupported
+for AEGIS.
 
 ### Other Build Options
 

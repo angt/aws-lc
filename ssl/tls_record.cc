@@ -273,6 +273,14 @@ static bool do_seal_record(SSL *ssl, uint8_t *out_prefix, uint8_t *out,
                            uint8_t *out_suffix, uint8_t type, const uint8_t *in,
                            const size_t in_len) {
   SSLAEADContext *aead = ssl->s3->aead_write_ctx.get();
+#if defined(AWSLC_ENABLE_AEGIS)
+  // Also cover callers which seal records directly and cannot send a KeyUpdate.
+  if (!aead->is_null_cipher() && (aead->cipher()->algorithm_enc & SSL_AEGIS) &&
+      CRYPTO_load_u64_be(ssl->s3->write_sequence) >= kAegisRecordLimit - 1) {
+    OPENSSL_PUT_ERROR(SSL, ERR_R_OVERFLOW);
+    return false;
+  }
+#endif
   uint8_t *extra_in = NULL;
   size_t extra_in_len = 0;
   if (!aead->is_null_cipher() &&

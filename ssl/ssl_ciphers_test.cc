@@ -355,6 +355,11 @@ static const CipherTest kTLSv13CipherTests[] = {
         "ALL:-AES",
         {
             {TLS1_CK_CHACHA20_POLY1305_SHA256, 0},
+#if defined(AWSLC_ENABLE_AEGIS)
+            {TLS1_3_CK_AEGIS_128L_SHA256, 0},
+            {TLS1_3_CK_AEGIS_128X2_SHA256, 0},
+            {TLS1_3_CK_AEGIS_128X4_SHA256, 0},
+#endif
         },
         false,
     },
@@ -623,7 +628,7 @@ TEST(SSLTest, CipherRules) {
 
     ASSERT_TRUE(SSL_CTX_set_strict_cipher_list(ctx.get(), rule));
     for (const SSL_CIPHER *cipher : SSL_CTX_get_ciphers(ctx.get())) {
-      EXPECT_NE(NID_undef, SSL_CIPHER_get_cipher_nid(cipher));
+      EXPECT_GT(SSL_CIPHER_get_bits(cipher, nullptr), 0);
     }
   }
 
@@ -695,12 +700,13 @@ TEST(SSLTest, TLSv13CipherRules) {
     bssl::UniquePtr<SSL> ssl(SSL_new(ctx.get()));
     ASSERT_TRUE(ssl);
 
+    const size_t default_count = sk_SSL_CIPHER_num(tls13_ciphers(ctx.get()));
     ASSERT_TRUE(SSL_CTX_set_ciphersuites(ctx.get(), rule));
     ASSERT_TRUE(SSL_set_ciphersuites(ssl.get(), rule));
-    // Currenly, only three TLSv1.3 ciphers are supported.
-    EXPECT_EQ(3u, sk_SSL_CIPHER_num(tls13_ciphers(ctx.get())));
+    EXPECT_EQ(strcmp(rule, "FIPS") == 0 ? 3u : default_count,
+              sk_SSL_CIPHER_num(tls13_ciphers(ctx.get())));
     for (const SSL_CIPHER *cipher : tls13_ciphers(ctx.get())) {
-      EXPECT_NE(NID_undef, SSL_CIPHER_get_cipher_nid(cipher));
+      EXPECT_GT(SSL_CIPHER_get_bits(cipher, nullptr), 0);
     }
   }
 
@@ -1229,6 +1235,64 @@ TEST(SSLTest, CipherProperties) {
     EXPECT_EQ(t.prf_nid, SSL_CIPHER_get_prf_nid(cipher));
   }
 }
+
+#if defined(AWSLC_ENABLE_AEGIS)
+TEST(SSLTest, AegisTLS13DefaultsAndRecords) {
+  UniquePtr<SSL_CTX> client_ctx(SSL_CTX_new(TLS_method()));
+  UniquePtr<SSL_CTX> server_ctx =
+      CreateContextWithTestCertificate(TLS_method());
+  ASSERT_TRUE(client_ctx);
+  ASSERT_TRUE(server_ctx);
+  ASSERT_TRUE(SSL_CTX_set_min_proto_version(client_ctx.get(), TLS1_3_VERSION));
+
+  const uint16_t ids[] = {0x1307, 0xff01, 0xff03};
+  const auto *defaults = tls13_ciphers(server_ctx.get());
+  const size_t count = sk_SSL_CIPHER_num(defaults);
+  ASSERT_GE(count, OPENSSL_ARRAY_SIZE(ids));
+  for (size_t i = 0; i < OPENSSL_ARRAY_SIZE(ids); i++) {
+    EXPECT_EQ(SSL_get_cipher_by_value(ids[i]), sk_SSL_CIPHER_value(
+        defaults, count - OPENSSL_ARRAY_SIZE(ids) + i));
+  }
+
+  for (uint16_t id : ids) {
+    const SSL_CIPHER *suite = SSL_get_cipher_by_value(id);
+    ASSERT_TRUE(suite);
+    SCOPED_TRACE(SSL_CIPHER_standard_name(suite));
+
+    std::string offer = std::string(SSL_CIPHER_standard_name(suite)) +
+                        ":TLS_AES_256_GCM_SHA384";
+    ASSERT_TRUE(SSL_CTX_set_ciphersuites(client_ctx.get(), offer.c_str()));
+    ASSERT_TRUE(
+        SSL_CTX_set_ciphersuites(server_ctx.get(), "TLS_AES_256_GCM_SHA384"));
+    UniquePtr<SSL> client, server;
+    ASSERT_TRUE(ConnectClientAndServer(&client, &server, client_ctx.get(),
+                                       server_ctx.get()));
+    EXPECT_STREQ("TLS_AES_256_GCM_SHA384", SSL_get_cipher_name(server.get()));
+
+    ASSERT_TRUE(SSL_CTX_set_ciphersuites(server_ctx.get(), "DEFAULT"));
+    ASSERT_TRUE(ConnectClientAndServer(&client, &server, client_ctx.get(),
+                                       server_ctx.get()));
+    EXPECT_EQ(suite, SSL_get_current_cipher(server.get()));
+    EXPECT_EQ(TLS1_3_VERSION, SSL_version(server.get()));
+
+    // Exercise a partial block followed by the separate TLS inner content type.
+    uint8_t message[129] = {23}, received[sizeof(message)];
+    ASSERT_EQ(129, SSL_write(server.get(), message, sizeof(message)));
+    ASSERT_EQ(129, SSL_read(client.get(), received, sizeof(received)));
+    EXPECT_EQ(Bytes(message), Bytes(received));
+
+    // Move both sides to the same sequence number to exercise automatic
+    // rekeying.
+    CRYPTO_store_u64_be(client->s3->write_sequence, kAegisRecordLimit - 2);
+    CRYPTO_store_u64_be(server->s3->read_sequence, kAegisRecordLimit - 2);
+    ASSERT_EQ(129, SSL_write(client.get(), message, sizeof(message)));
+    ASSERT_EQ(129, SSL_read(server.get(), received, sizeof(received)));
+    EXPECT_EQ(Bytes(message), Bytes(received));
+    EXPECT_EQ(1u, SSL_get_write_sequence(client.get()));
+    EXPECT_EQ(1u, SSL_get_read_sequence(server.get()));
+  }
+}
+#endif
 
 // Correct ID and name
 #define TLS13_AES_128_GCM_SHA256_BYTES ((const unsigned char *)"\x13\x01")

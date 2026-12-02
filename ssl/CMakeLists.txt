@@ -20,6 +20,7 @@ add_library(
   s3_lib.cc
   s3_pkt.cc
   ssl_aead_ctx.cc
+  ssl_aegis.cc
   ssl_asn1.cc
   ssl_buffer.cc
   ssl_cert.cc
@@ -46,7 +47,34 @@ add_library(
 )
 target_compile_definitions(ssl PRIVATE BORINGSSL_IMPLEMENTATION)
 
-target_link_libraries(ssl crypto)
+target_link_libraries(ssl PUBLIC crypto)
+
+if(NOT FIPS)
+  # Scope BUILD_SHARED_LIBS to libaegis so even a shared libssl embeds it.
+  function(add_bundled_libaegis)
+    set(BUILD_SHARED_LIBS OFF)
+    include(FetchContent)
+    FetchContent_Declare(libaegis
+      URL https://codeload.github.com/aegis-aead/libaegis/tar.gz/3992508d3c9dfd87ed7ed769e65bb26a9281e592
+      DOWNLOAD_NAME libaegis-0.10.6.tar.gz
+      URL_HASH SHA256=560ec3d8c7b4ff498f8ca82fec251047cf4fadcfe742e6bb63ee95edddf006b0
+    )
+    FetchContent_MakeAvailable(libaegis)
+    # AWS-LC's warnings-as-errors policy is for its own sources.
+    if(MSVC)
+      target_compile_options(aegis PRIVATE /WX-)
+    elseif(GCC OR CLANG)
+      target_compile_options(aegis PRIVATE -Wno-error)
+    endif()
+    install(FILES "${libaegis_SOURCE_DIR}/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/aws-lc" RENAME LICENSE.libaegis)
+  endfunction()
+  add_bundled_libaegis()
+  add_definitions(-DAWSLC_ENABLE_AEGIS)
+  target_link_libraries(ssl PRIVATE aegis::aegis)
+  set(AEGIS_PC_LIBS "-laegis" PARENT_SCOPE)
+  set(SSL_CONFIG_AEGIS_DEPENDENCY "find_dependency(aegis 0.10.6 CONFIG)")
+endif()
 
 target_add_awslc_include_paths(TARGET ssl SCOPE PUBLIC)
 

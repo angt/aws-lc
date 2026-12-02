@@ -1,6 +1,7 @@
 include(CMakeFindDependencyMacro)
 
 find_dependency(crypto)
+@SSL_CONFIG_AEGIS_DEPENDENCY@
 
 # Allow static or shared lib to be used.
 # If both are installed, choose based on BUILD_SHARED_LIBS.
